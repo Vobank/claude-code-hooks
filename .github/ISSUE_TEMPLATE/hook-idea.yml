@@ -1,0 +1,16 @@
+name: Hook idea
+description: A hook you wish Claude Code had
+labels: [hook idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What goes wrong without it?
+      placeholder: "Claude Code keeps editing my .env file…"
+    validations:
+      required: true
+  - type: textarea
+    id: hook
+    attributes:
+      label: What should the hook do?
+      placeholder: "Refuse any Edit or Write to .env and tell Claude to ask me instead."
