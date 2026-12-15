@@ -65,6 +65,8 @@ It is a seatbelt, not a sandbox. It reads the command text, so a script that bui
 
 Want to allow something? Delete its line from the `rules` list. Want to block more? Add a line: `'regex ## reason'`.
 
+The full write-up, with what it does not catch: [article](https://dev.to/vobank/never-let-your-ai-agent-run-these-7-commands-a-22-line-claude-code-hook-stops-them-21og)
+
 ## keep-going.sh
 
 Claude Code often says "Done!" while half the plan is still open. This hook runs every time Claude tries to stop. If `TODO.md` still has `- [ ]` items, it blocks the stop and names the next item: "Do it, run the tests, then tick it." When everything is ticked, Claude stops as usual. Items marked `- [!]` count as blocked and are skipped. After 30 forced continues in one session, it lets Claude stop, so a stuck task can't loop forever.
