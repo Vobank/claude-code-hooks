@@ -50,6 +50,11 @@ echo 'truncate table logs' | mysql
 mkfs.ext4 /dev/sdb1
 dd if=/dev/zero of=/dev/sda bs=1M
 echo "never run git reset --hard" >> notes.md
+git checkout -- .
+git checkout .
+git checkout HEAD -- .
+git restore .
+git restore --worktree .
 EOF
 
 while IFS= read -r c; do
@@ -73,10 +78,73 @@ echo "a \"quoted\" word" && ls -la
 npm test
 make clean && make
 dd if=a.img of=b.img
+git restore --staged .
+git checkout -b feature
+git checkout ./src/app.py
+git checkout main
 EOF
 
 out=$(printf '{"tool_name":"Edit","tool_input":{"file_path":"rm -rf /"}}' | bash "$HOOKS/guard.sh")
 [ -z "$out" ] && ok "ignores tools that are not Bash" || bad "ignores tools that are not Bash" "got: $out"
+
+sed "s/^  'git\[\[:space:\]\]+reset/  'ask ## git[[:space:]]+reset/" "$HOOKS/guard.sh" > "$TMP/guard-ask.sh"
+out=$(printf '{"tool_name":"Bash","tool_input":{"command":"git reset --hard"}}' | bash "$TMP/guard-ask.sh")
+case "$out" in *'"permissionDecision": "ask"'*) json_ok "$out" && ok "a rule marked ask prompts instead of refusing" || bad "ask: valid JSON" "$out" ;;
+  *) bad "a rule marked ask prompts instead of refusing" "got: ${out:-<nothing>}" ;; esac
+
+# ------------------------------------------------------- protect-secrets.sh
+echo "protect-secrets.sh"
+sec() { printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"%s":"%s"}}' "$1" "$2" "$(esc "$3")" | bash "$HOOKS/protect-secrets.sh"; }
+while IFS='|' read -r tool field value; do
+  [ -n "$tool" ] || continue
+  out=$(sec "$tool" "$field" "$value")
+  if printf '%s' "$out" | grep -q '"permissionDecision": "deny"' && json_ok "$out"; then ok "blocks:  $tool $value"
+  else bad "blocks:  $tool $value" "got: ${out:-<nothing>}"; fi
+done <<'LIST'
+Read|file_path|/home/u/proj/.env
+Read|file_path|/home/u/proj/.env.local
+Read|file_path|/home/u/proj/config/.env.production
+Read|file_path|C:\Users\u\proj\.env
+Read|file_path|/home/u/.ssh/id_rsa
+Read|file_path|/home/u/.ssh/id_ed25519
+Read|file_path|/etc/ssl/private/server.key
+Read|file_path|/home/u/proj/certs/cert.pem
+Read|file_path|/home/u/.aws/credentials
+Read|file_path|/home/u/proj/credentials.json
+Edit|file_path|/home/u/proj/.env
+Write|file_path|/home/u/proj/.env
+Grep|path|/home/u/proj/.env
+Bash|command|cat .env
+Bash|command|cat ./.env | grep KEY
+Bash|command|grep -r API_KEY .env.local
+Bash|command|echo SECRET=1 >> .env
+Bash|command|docker compose --env-file=.env up
+Bash|command|cp ~/.ssh/id_rsa /tmp/k
+Bash|command|cat ".env"
+Bash|command|type .env
+Bash|command|base64 ~/.aws/credentials
+LIST
+
+while IFS='|' read -r tool field value; do
+  [ -n "$tool" ] || continue
+  out=$(sec "$tool" "$field" "$value")
+  if [ -z "$out" ]; then ok "allows:  $tool $value"; else bad "allows:  $tool $value" "got: $out"; fi
+done <<'LIST'
+Read|file_path|/home/u/proj/.env.example
+Read|file_path|/home/u/proj/.env.sample
+Write|file_path|/home/u/proj/.env.template
+Read|file_path|/home/u/proj/src/env.ts
+Read|file_path|/home/u/proj/environment.md
+Read|file_path|/home/u/.ssh/id_rsa.pub
+Read|file_path|/home/u/proj/keyboard.py
+Read|file_path|/home/u/proj/src/credentials_form.tsx
+Grep|path|/home/u/proj/src
+Bash|command|npm test
+Bash|command|ls -la
+Bash|command|git status && git diff
+Bash|command|echo "use process.env.API_KEY"
+Bash|command|ls *.env.example
+LIST
 
 # ------------------------------------------------------------ keep-going.sh
 echo "keep-going.sh"
