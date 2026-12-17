@@ -91,6 +91,8 @@ Before Claude reads, edits or greps a file, or runs a shell command, the hook lo
 
 Limits, so you know what you get: it matches file names, so a secret in a file with an ordinary name is not caught, and `env` or `printenv` can still print variables that are already loaded. It is strict on purpose: even `cp .env.example .env` is refused, because it names `.env`. Do that step yourself. Claude Code's own `permissions.deny` rules (for example `Read(./.env)`) work well next to it.
 
+The full write-up: [article](https://dev.to/vobank/your-ai-agent-can-read-your-env-an-18-line-claude-code-hook-stops-it-3542)
+
 ## keep-going.sh
 
 Claude Code often says "Done!" while half the plan is still open. This hook runs every time Claude tries to stop. If `TODO.md` still has `- [ ]` items, it blocks the stop and names the next item: "Do it, run the tests, then tick it." When everything is ticked, Claude stops as usual. Items marked `- [!]` count as blocked and are skipped. After 30 forced continues in one session, it lets Claude stop, so a stuck task can't loop forever.
