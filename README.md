@@ -200,7 +200,7 @@ real boundary, run Claude Code in a container or a virtual machine.
 bash tests/run.sh
 ```
 
-The tests feed each hook the same JSON that Claude Code sends and check what comes back: 50 commands for `guard.sh`, 36 file names and commands for `protect-secrets.sh` (blocked and allowed) the stop rules for `keep-going.sh` and `tests-before-stop.sh`, what `notify.sh` sends where (with stand-ins for `notify-send`, `osascript`, PowerShell and `curl`; on the macOS and Windows runners the real notification command runs as well), and 40 commands for `stay-in-project.sh` (inside and outside, `~`, `..`, `cd`, variables, Windows paths). They run on every push on Linux, macOS (bash 3.2) and Windows (Git Bash).
+The tests feed each hook the same JSON that Claude Code sends and check what comes back: 50 commands for `guard.sh`, 36 file names and commands for `protect-secrets.sh` (blocked and allowed) the stop rules for `keep-going.sh` and `tests-before-stop.sh`, what `notify.sh` sends where (with stand-ins for `notify-send`, `osascript`, PowerShell and `curl`; on the macOS and Windows runners the real notification command runs as well), and 48 commands for `stay-in-project.sh` (inside and outside, `~`, `..`, `cd`, variables, Windows paths). They run on every push on Linux, macOS (bash 3.2) and Windows (Git Bash).
 
 ## More hooks
 
