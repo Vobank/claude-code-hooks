@@ -245,8 +245,8 @@ notify "$N"',"message":"'"$(printf 'x%.0s' $(seq 1 400))"'","notification_type":
 has "ARG $(printf 'x%.0s' $(seq 1 150))" && ok "long text is cut to 150 characters" || bad "long text" "$(grep -c x "$LOG")"
 notify '{"session_id":"t","cwd":"C:\\Users\\me\\shop-api\\","hook_event_name":"Notification","message":"m","notification_type":"idle_prompt"}'
 has 'ARG Claude Code is waiting for you (shop-api)' && ok "Windows path: project name from C:\\Users\\me\\shop-api\\" || bad "Windows path" "$(cat "$LOG")"
-notify "$N"',"message":"$(touch '"$TMP"'/pwned) `touch '"$TMP"'/pwned2`","notification_type":"idle_prompt"}'
-[ ! -e "$TMP/pwned" ] && [ ! -e "$TMP/pwned2" ] && has "ARG \$(touch $TMP/pwned) \`touch $TMP/pwned2\`" \
+(cd "$TMP" && notify "$N"',"message":"$(touch pwned) `touch pwned2`","notification_type":"idle_prompt"}')
+[ ! -e "$TMP/pwned" ] && [ ! -e "$TMP/pwned2" ] && has "ARG \$(touch pwned) \`touch pwned2\`" \
   && ok "text with \$( ) and backticks is shown, never run" || bad "shell text" "$(cat "$LOG")"
 
 notify "$N"',"message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}' Darwin
