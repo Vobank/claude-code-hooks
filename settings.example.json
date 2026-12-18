@@ -18,6 +18,15 @@
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect-secrets.sh\""
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/stay-in-project.sh\""
+          }
+        ]
       }
     ],
     "Stop": [
@@ -45,5 +54,9 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true
   }
 }

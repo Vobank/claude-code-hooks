@@ -281,6 +281,47 @@ esac
 notify "$N"',"message":"m","notification_type":"idle_prompt"}'
 ! has 'CMD curl' && ok "no topic: nothing leaves the computer" || bad "no topic" "$(cat "$LOG")"
 
+# ----------------------------------------------------------- stay-in-project.sh
+echo "stay-in-project.sh"
+# not under /tmp: temp folders are allowed, so a project there would see ../x as fine
+SPB="$PWD/.stay-test.$$"; SP="$SPB/proj"; mkdir -p "$SP/sub" "$SPB/home"; trap 'rm -rf "$SPB" "$TMP"' EXIT
+# stay '<command>' [extra env...]: SO the hook's output, SD its decision (deny, ask or none)
+stay() {
+  local c="$1"; shift
+  c=${c//\\/\\\\}; c=${c//\"/\\\"}
+  SO=$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$c" | env CLAUDE_PROJECT_DIR="$SP" HOME="$SPB/home" TMPDIR='' CLAUDE_EXTRA_DIRS='' "$@" bash "$HOOKS/stay-in-project.sh")
+  SD=$(printf '%s' "$SO" | sed -n 's/.*"permissionDecision": "\([a-z]*\)".*/\1/p'); SD=${SD:-none}
+}
+every() {   # every <decision> <command>...: lists the commands that got something else
+  local want="$1" c o=""; shift
+  for c in "$@"; do stay "$c"; [ "$SD" = "$want" ] || o="$o [$c -> $SD]"; done
+  printf '%s' "$o"
+}
+o=$(every none 'rm -rf build' 'rm -rf ./dist node_modules' 'echo x >> notes.md' 'npm test 2>&1 | tee /tmp/test.log' 'mkdir -p /tmp/work' \
+  'cd sub && rm -rf ../old' 'cp a.txt b.txt' 'mv src/a.ts src/b.ts' 'chmod +x scripts/run.sh' "rm -rf $SP/dist" 'rm -rf $PWD/dist' \
+  'rm -rf ${CLAUDE_PROJECT_DIR}/build' 'npm test > /dev/null 2>&1' 'ls /etc && cat /etc/hosts' 'git status' 'touch "my file.txt"' 'ln -s /usr/lib/x lib/x')
+[ -z "$o" ] && ok "writes inside the project, to temp folders and /dev/null pass; reads anywhere pass" || bad "inside" "$o"
+o=$(every deny 'rm -rf ../other' 'rm -rf ~/Desktop' 'rm -rf $HOME' 'rm -rf ${HOME}/x' 'echo x > /etc/hosts' 'echo x >>~/.bashrc' 'cp a.txt ~/x/' \
+  'mv src ../src-old' 'cd .. && rm -rf other' 'cd' 'cd / && ls' 'chown me /etc/passwd' 'dd if=x of=/dev/sda' 'tee -a /etc/profile' \
+  'mkdir -p /opt/x' "rm -rf ${SP}2" 'touch C:\Windows\x' 'rm -rf /c/Users/me/x' 'cd sub && rm -rf ../../x' 'rm -rf "/etc"')
+[ -z "$o" ] && ok "writes, deletes and cd outside the project are denied (also ~, \$HOME, .., quoted, Windows paths)" || bad "outside" "$o"
+stay 'rm -rf $OUT'; v1="$SD"; stay 'cp x "$DEST"'; v2="$SD"; stay 'rm -rf build/*'; v3="$SD"
+[ "$v1 $v2 $v3" = "ask ask ask" ] && ok "a target behind another variable or a pattern: asks (a -p run treats ask as no)" || bad "unknown" "$v1 $v2 $v3"
+stay 'rm -rf ~/scratch/x' CLAUDE_EXTRA_DIRS="$SPB/home/scratch:$SPB/other"; v1="$SD"
+stay "touch $TMP/mytmp/a" TMPDIR="$TMP/mytmp"; v2="$SD"
+[ "$v1 $v2" = "none none" ] && ok "CLAUDE_EXTRA_DIRS and \$TMPDIR are allowed too" || bad "extra dirs" "$v1 $v2"
+SP2="C:\\Users\\Me\\proj"
+w=$(printf '{"tool_name":"Bash","tool_input":{"command":"rm -rf C:\\\\Users\\\\Me\\\\proj\\\\dist && touch /c/users/me/proj/x"}}' | CLAUDE_PROJECT_DIR="$SP2" HOME=/c/Users/Me TMPDIR='' bash "$HOOKS/stay-in-project.sh")
+w2=$(printf '{"tool_name":"Bash","tool_input":{"command":"rm -rf C:\\\\Users\\\\Me\\\\other"}}' | CLAUDE_PROJECT_DIR="$SP2" HOME=/c/Users/Me TMPDIR='' bash "$HOOKS/stay-in-project.sh")
+[ -z "$w" ] && case "$w2" in *'"deny"'*) true ;; *) false ;; esac && ok "Windows: C:\\ and /c/ spellings of one folder, any case, are the same place" || bad "windows" "$w | $w2"
+stay 'echo "x" > "/etc/a\"b"'
+if command -v python3 >/dev/null 2>&1; then
+  printf '%s' "$SO" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null && ok "the deny is valid JSON, also with quotes and backslashes in the path" || bad "json" "$SO"
+fi
+stay 'git commit -m "never run rm -rf / here"'; v1="$SD"; stay 'git commit -m "fix: x; rm -rf / was the bug"'; v2="$SD"
+[ "$v1 $v2" = "none deny" ] && ok "text: a message that mentions rm -rf / passes; known limit: with a ; in it, it is read as a command and denied" || bad "text match" "$v1 $v2"
+printf '{"tool_name":"Read","tool_input":{"file_path":"/etc/hosts"}}' | bash "$HOOKS/stay-in-project.sh" | grep -q . && bad "not Bash" "printed something" || ok "other tools: no opinion (Claude Code's blockWrites/ReadsOutsideWorkingDirectories cover them)"
+
 echo
 echo "passed: $pass  failed: $fails"
 [ "$fails" -eq 0 ]

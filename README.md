@@ -1,6 +1,6 @@
 # claude-code-hooks
 
-Tiny, tested [hooks](https://code.claude.com/docs/en/hooks) for Claude Code. Each hook is one bash file of 20 to 40 lines that you can read in a minute. They need no jq, no Python and no install script: copy a file, add a few lines to `settings.json`, done.
+Tiny, tested [hooks](https://code.claude.com/docs/en/hooks) for Claude Code. Each hook is one bash file of 20 to 65 lines that you can read in a minute or two. They need no jq, no Python and no install script: copy a file, add a few lines to `settings.json`, done.
 
 [![tests](https://github.com/Vobank/claude-code-hooks/actions/workflows/test.yml/badge.svg)](https://github.com/Vobank/claude-code-hooks/actions/workflows/test.yml)
 ![bash only](https://img.shields.io/badge/deps-bash%20only-3fb950)
@@ -12,6 +12,7 @@ Tiny, tested [hooks](https://code.claude.com/docs/en/hooks) for Claude Code. Eac
 | [`protect-secrets.sh`](hooks/protect-secrets.sh) | `PreToolUse` (Read, Edit, Write, Grep, Bash) | Keeps Claude out of `.env`, private keys and credential files: no reading, no printing, no editing. `.env.example` stays open. |
 | [`keep-going.sh`](hooks/keep-going.sh) | `Stop` | Claude keeps working until every box in `TODO.md` is ticked, with at most 30 pushes per session. |
 | [`tests-before-stop.sh`](hooks/tests-before-stop.sh) | `Stop` | Claude may only say "Done" when your tests pass. Runs them once per change and hands Claude the failing lines. |
+| [`stay-in-project.sh`](hooks/stay-in-project.sh) | `PreToolUse` | Shell commands may write and delete only inside the project (and temp folders): `rm -rf ../other`, `cp x ~/`, `> /etc/hosts`, `cd ..` are refused. The file tools have a built-in switch for that; the shell does not. |
 | [`notify.sh`](hooks/notify.sh) | `Notification` | Tells you when Claude needs your OK or is waiting for you: a desktop notification on macOS, Linux and Windows, and on your phone if you want. |
 
 ![guard.sh blocking rm -rf ~ and allowing rm -rf ./build](assets/guard.png)
@@ -27,6 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/keep-going.sh -o .claude/hooks/keep-going.sh
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/tests-before-stop.sh -o .claude/hooks/tests-before-stop.sh
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/notify.sh -o .claude/hooks/notify.sh
+curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/stay-in-project.sh -o .claude/hooks/stay-in-project.sh
 ```
 
 Then add the hooks you want to `.claude/settings.json` (the full file is in [`settings.example.json`](settings.example.json)):
@@ -42,6 +44,10 @@ Then add the hooks you want to `.claude/settings.json` (the full file is in [`se
       {
         "matcher": "Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Bash",
         "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect-secrets.sh\"" }]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/stay-in-project.sh\"" }]
       }
     ],
     "Stop": [
@@ -156,17 +162,49 @@ Want a ping the second Claude stops? Add the same command under `Stop` too, but 
 
 Limits: on macOS the notification comes from Script Editor, and if Script Editor has no notification permission nothing appears (System Settings, Notifications). `notify-send` needs a desktop, so over SSH, in containers and in WSL use the phone.
 
+## stay-in-project.sh
+
+Claude Code already keeps its **file tools** inside your project if you ask it to: two settings, no hook needed.
+
+```json
+{
+  "permissions": {
+    "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true
+  }
+}
+```
+
+They do not cover the **shell**, and Claude Code's sandbox, which does, does not run everywhere. This hook closes the gap
+for the commands that change things: before a Bash command runs, it finds where it writes and deletes, and refuses
+anything outside the project.
+
+- **What it reads:** redirections (`>`, `>>`, `2>`), `rm`, `rmdir`, `touch`, `mkdir`, `tee`, `truncate`, `shred`,
+  `unlink`, `chmod`/`chown`/`chgrp` targets, the destination of `cp`, `mv`, `ln`, `rsync`, `install`, `dd of=`, and
+  `cd` (a later `rm -rf ../x` is judged from where that `cd` went).
+- **Paths it understands:** relative paths and `..`, `~`, `$HOME`, `$PWD` and `$CLAUDE_PROJECT_DIR`, quoted paths,
+  and Windows spellings (`C:\Users\me\proj` and `/c/Users/me/proj` are the same folder).
+- **Always allowed:** the project, `/tmp`, `/var/tmp`, `$TMPDIR` and `/dev/null`. More folders:
+  `CLAUDE_EXTRA_DIRS=/path/one:/path/two`.
+- **Behind another variable or a pattern** (`rm -rf $OUT`, `rm build/*`): it cannot know, so it asks you. A headless
+  run (`-p`) treats that as no.
+- **Reads** are not its business: `cat /etc/hosts` passes (the read setting above covers the file tools).
+
+Limits: it matches the command text, not what a program does. A script, `find -exec`, `python -c` or a variable can
+still write anywhere, and a commit message with a `;` before `rm -rf /` reads as a command and is refused. For a
+real boundary, use the sandbox or a container.
+
 ## Tests
 
 ```bash
 bash tests/run.sh
 ```
 
-The tests feed each hook the same JSON that Claude Code sends and check what comes back: 50 commands for `guard.sh`, 36 file names and commands for `protect-secrets.sh` (blocked and allowed) the stop rules for `keep-going.sh` and `tests-before-stop.sh`, and what `notify.sh` sends where (with stand-ins for `notify-send`, `osascript`, PowerShell and `curl`; on the macOS and Windows runners the real notification command runs as well). They run on every push on Linux, macOS (bash 3.2) and Windows (Git Bash).
+The tests feed each hook the same JSON that Claude Code sends and check what comes back: 50 commands for `guard.sh`, 36 file names and commands for `protect-secrets.sh` (blocked and allowed) the stop rules for `keep-going.sh` and `tests-before-stop.sh`, what `notify.sh` sends where (with stand-ins for `notify-send`, `osascript`, PowerShell and `curl`; on the macOS and Windows runners the real notification command runs as well), and 40 commands for `stay-in-project.sh` (inside and outside, `~`, `..`, `cd`, variables, Windows paths). They run on every push on Linux, macOS (bash 3.2) and Windows (Git Bash).
 
 ## More hooks
 
-Next on the list: a hook that keeps Claude inside the project folder. Have an idea? [Open a hook idea](https://github.com/Vobank/claude-code-hooks/issues/new?template=hook-idea.yml). If a hook saved you once, a star helps other people find it.
+Have an idea? [Open a hook idea](https://github.com/Vobank/claude-code-hooks/issues/new?template=hook-idea.yml). If a hook saved you once, a star helps other people find it.
 
 If you want the whole loop, plan first, test every step, a second agent reviewing the work and a stop at your usage limit, that is [Autopilot for Claude Code](https://github.com/Vobank/claude-code-autopilot).
 
