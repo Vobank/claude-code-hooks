@@ -11,6 +11,7 @@ Tiny, tested [hooks](https://code.claude.com/docs/en/hooks) for Claude Code. Eac
 | [`guard.sh`](hooks/guard.sh) | `PreToolUse` (Bash) | Refuses `rm -rf ~`, force pushes, `git reset --hard`, `git checkout -- .`, `curl … \| sh`, `DROP TABLE` and raw disk writes, and tells Claude why. |
 | [`protect-secrets.sh`](hooks/protect-secrets.sh) | `PreToolUse` (Read, Edit, Write, Grep, Bash) | Keeps Claude out of `.env`, private keys and credential files: no reading, no printing, no editing. `.env.example` stays open. |
 | [`keep-going.sh`](hooks/keep-going.sh) | `Stop` | Claude keeps working until every box in `TODO.md` is ticked, with at most 30 pushes per session. |
+| [`tests-before-stop.sh`](hooks/tests-before-stop.sh) | `Stop` | Claude may only say "Done" when your tests pass. Runs them once per change and hands Claude the failing lines. |
 
 ![guard.sh blocking rm -rf ~ and allowing rm -rf ./build](assets/guard.png)
 
@@ -23,6 +24,7 @@ mkdir -p .claude/hooks
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/guard.sh -o .claude/hooks/guard.sh
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/protect-secrets.sh -o .claude/hooks/protect-secrets.sh
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/keep-going.sh -o .claude/hooks/keep-going.sh
+curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/tests-before-stop.sh -o .claude/hooks/tests-before-stop.sh
 ```
 
 Then add the hooks you want to `.claude/settings.json` (the full file is in [`settings.example.json`](settings.example.json)):
@@ -42,7 +44,10 @@ Then add the hooks you want to `.claude/settings.json` (the full file is in [`se
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/keep-going.sh\"" }]
+        "hooks": [
+          { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/keep-going.sh\"" },
+          { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/tests-before-stop.sh\"" }
+        ]
       }
     ]
   }
@@ -99,17 +104,28 @@ Claude Code often says "Done!" while half the plan is still open. This hook runs
 
 The whole idea, line by line: [article](https://dev.to/vobank/a-20-line-stop-hook-that-keeps-claude-code-working-until-your-todomd-is-done-547h) · [2-minute video](https://youtu.be/m8YXWDQIuts)
 
+## tests-before-stop.sh
+
+"Done!" is cheap. "Done, and the tests pass" is what you wanted. Every time Claude tries to stop, this hook runs your tests. Green: Claude stops. Red: the stop is blocked and Claude gets the last 25 lines of the output with "Fix them, run them again, then finish."
+
+- **Which tests:** `npm test` if `package.json` has a test script, then `go test ./...`, `cargo test`, `make test`, or `pytest` in a Python project. Set `CLAUDE_TEST_CMD` to use anything else, for example `CLAUDE_TEST_CMD="pnpm vitest run"`.
+- **Not on every stop:** it keeps a fingerprint of your changes (git diff plus new files) and skips the run when nothing changed since the last green run.
+- **Can't loop forever:** after 5 failed runs in one session it lets Claude stop, so a test that can't be fixed doesn't burn your whole limit.
+- **Slow suites:** runs are capped at 10 minutes (`CLAUDE_TEST_TIMEOUT`, in seconds; needs `timeout`, which macOS lacks by default). If your full suite takes longer, point `CLAUDE_TEST_CMD` at the fast part.
+
+It pairs well with `keep-going.sh`: one makes Claude finish the list, the other makes sure the finished list actually works.
+
 ## Tests
 
 ```bash
 bash tests/run.sh
 ```
 
-The tests feed each hook the same JSON that Claude Code sends and check what comes back: 50 commands for `guard.sh`, 36 file names and commands for `protect-secrets.sh` (blocked and allowed) and the stop rules for `keep-going.sh`. They run on every push on Linux, macOS (bash 3.2) and Windows (Git Bash).
+The tests feed each hook the same JSON that Claude Code sends and check what comes back: 50 commands for `guard.sh`, 36 file names and commands for `protect-secrets.sh` (blocked and allowed) and the stop rules for `keep-going.sh` and `tests-before-stop.sh`. They run on every push on Linux, macOS (bash 3.2) and Windows (Git Bash).
 
 ## More hooks
 
-Next on the list: run the tests before Claude may stop, and a desktop notification when a long task ends. Have an idea? [Open a hook idea](https://github.com/Vobank/claude-code-hooks/issues/new?template=hook-idea.yml). If a hook saved you once, a star helps other people find it.
+Next on the list: a desktop notification when a long task ends, and a hook that keeps Claude inside the project folder. Have an idea? [Open a hook idea](https://github.com/Vobank/claude-code-hooks/issues/new?template=hook-idea.yml). If a hook saved you once, a star helps other people find it.
 
 If you want the whole loop, plan first, test every step, a second agent reviewing the work and a stop at your usage limit, that is [Autopilot for Claude Code](https://github.com/Vobank/claude-code-autopilot).
 

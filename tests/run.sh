@@ -169,6 +169,48 @@ printf -- '- [ ] forever\n' > "$P/TODO.md"
 n=0; for _ in $(seq 1 31); do [ -n "$(kg s5)" ] && n=$((n + 1)); done
 [ "$n" -eq 30 ] && ok "safety valve: at most 30 forced continues per session" || bad "safety valve" "blocked $n times"
 
+# ------------------------------------------------------ tests-before-stop.sh
+echo "tests-before-stop.sh"
+T="$TMP/tbs"; mkdir -p "$T"
+tbs() { printf '{"session_id":"%s","hook_event_name":"Stop"}' "$1" | CLAUDE_PROJECT_DIR="$T" TMPDIR="$TMP" CLAUDE_TEST_CMD="${2:-}" bash "$HOOKS/tests-before-stop.sh"; }
+
+out=$(tbs t1); [ -z "$out" ] && ok "no tests found: lets Claude stop" || bad "no tests found: lets Claude stop" "got: $out"
+
+out=$(tbs t2 'echo all good; exit 0'); [ -z "$out" ] && ok "tests pass: lets Claude stop" || bad "tests pass: lets Claude stop" "got: $out"
+
+out=$(tbs t3 'echo "FAIL test_login: expected \"ok\", got C:\\tmp	(tab)"; exit 1')
+case "$out" in *'"decision": "block"'*'try 1 of 5'*'FAIL test_login'*) json_ok "$out" && ok "tests fail: blocks with the last lines, valid JSON" || bad "tests fail: valid JSON" "$out" ;;
+  *) bad "tests fail: blocks with the last lines" "got: ${out:-<nothing>}" ;; esac
+
+n=0; for _ in 1 2 3 4 5 6; do [ -n "$(tbs t4 'exit 1')" ] && n=$((n + 1)); done
+[ "$n" -eq 5 ] && ok "safety valve: at most 5 blocks per session" || bad "safety valve" "blocked $n times"
+
+if command -v git >/dev/null 2>&1; then
+  G="$TMP/tbs-git"; mkdir -p "$G"; T_SAVE=$T; T=$G
+  ( cd "$G" && git init -q && git config user.email t@example.invalid && git config user.name t && echo a > f.txt && git add f.txt && git commit -qm init )
+  runs="$TMP/runs"; : > "$runs"
+  cmd="echo x >> '$runs'"
+  tbs t5 "$cmd" >/dev/null; echo b >> "$G/f.txt"; tbs t5 "$cmd" >/dev/null; tbs t5 "$cmd" >/dev/null
+  r=$(wc -l < "$runs" | tr -d ' ')
+  [ "$r" -eq 2 ] && ok "runs the tests once per change, not on every stop" || bad "once per change" "ran $r times, expected 2"
+  T=$T_SAVE
+fi
+
+for py in python3 python; do
+  "$py" -c 'import pytest' 2>/dev/null || continue
+  printf '[project]\nname = "t"\n' > "$T/pyproject.toml"
+  printf 'def test_math():\n    assert 1 + 1 == 3\n' > "$T/test_math.py"
+  out=$(tbs t7); case "$out" in *'-m pytest -q'*'test_math'*) json_ok "$out" && ok "finds pytest in a Python project" || bad "pytest: valid JSON" "$out" ;;
+    *) bad "finds pytest in a Python project" "got: ${out:-<nothing>}" ;; esac
+  rm -f "$T/pyproject.toml" "$T/test_math.py"; break
+done
+
+if command -v npm >/dev/null 2>&1; then
+  printf '{"name":"t","version":"1.0.0","scripts":{"test":"node -e \\"console.log(1+1); process.exit(3)\\""}}\n' > "$T/package.json"
+  out=$(tbs t6); case "$out" in *'npm test --silent'*) ok "finds npm test in package.json" ;; *) bad "finds npm test in package.json" "got: ${out:-<nothing>}" ;; esac
+  rm -f "$T/package.json"
+fi
+
 echo
 echo "passed: $pass  failed: $fails"
 [ "$fails" -eq 0 ]
