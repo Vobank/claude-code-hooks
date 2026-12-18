@@ -175,8 +175,8 @@ Claude Code already keeps its **file tools** inside your project if you ask it t
 }
 ```
 
-They do not cover the **shell**, and Claude Code's sandbox, which does, does not run everywhere. This hook closes the gap
-for the commands that change things: before a Bash command runs, it finds where it writes and deletes, and refuses
+They do not cover the **shell**. Claude Code's Bash sandbox does, but it is off until you turn it on, and it runs on
+macOS, Linux and WSL2, not on Windows itself. This hook closes the gap for the commands that change things: before a Bash command runs, it finds where it writes and deletes, and refuses
 anything outside the project.
 
 - **What it reads:** redirections (`>`, `>>`, `2>`), `rm`, `rmdir`, `touch`, `mkdir`, `tee`, `truncate`, `shred`,
@@ -192,7 +192,7 @@ anything outside the project.
 
 Limits: it matches the command text, not what a program does. A script, `find -exec`, `python -c` or a variable can
 still write anywhere, and a commit message with a `;` before `rm -rf /` reads as a command and is refused. For a
-real boundary, use the sandbox or a container.
+real boundary, run Claude Code in a container or a virtual machine.
 
 ## Tests
 
