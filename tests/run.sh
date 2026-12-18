@@ -211,6 +211,76 @@ if command -v npm >/dev/null 2>&1; then
   rm -f "$T/package.json"
 fi
 
+# ----------------------------------------------------------------- notify.sh
+echo "notify.sh"
+S="$TMP/stubs"; mkdir -p "$S"; LOG="$TMP/notify.log"
+for c in notify-send osascript powershell.exe curl; do
+  printf '#!/usr/bin/env bash\n{ printf "CMD %%s\\n" "${0##*/}"; for a in "$@"; do printf "ARG %%s\\n" "$a"; done; [ -n "${CN_TITLE:-}" ] && printf "ENV %%s|%%s\\n" "$CN_TITLE" "$CN_MSG"; } >> "$NOTIFY_LOG"\n' > "$S/$c"
+done
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$FAKE_OS"\n' > "$S/uname"
+chmod +x "$S"/*
+# notify '<json>' [os]: runs the hook with the stubs; the log is in $LOG, the hook's own output in $out
+notify() { : > "$LOG"; out=$(printf '%s' "$1" | PATH="$S:$PATH" NOTIFY_LOG="$LOG" FAKE_OS="${2:-Linux}" bash "$HOOKS/notify.sh"); rc=$?; }
+has() { grep -qxF -- "$1" "$LOG"; }
+N='{"session_id":"t","cwd":"/home/me/shop-api","hook_event_name":"Notification"'
+
+notify "$N"',"message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}'
+has 'ARG Claude Code needs your OK (shop-api)' && has 'ARG Claude needs your permission to use Bash' && [ -z "$out" ] && [ $rc -eq 0 ] \
+  && ok "permission prompt: desktop notification with the project name" || bad "permission prompt" "$(cat "$LOG")"
+notify "$N"',"message":"-u critical","notification_type":"idle_prompt"}'
+grep -A2 -xF 'ARG --' "$LOG" | grep -qxF 'ARG -u critical' && ok "text starting with - is text, not an option" || bad "text starting with -" "$(cat "$LOG")"
+notify "$N"',"message":"Claude is waiting for your input","notification_type":"idle_prompt"}'
+has 'ARG Claude Code is waiting for you (shop-api)' && ok "idle prompt: waiting for you" || bad "idle prompt" "$(cat "$LOG")"
+notify "$N"',"message":"Signed in","notification_type":"auth_success"}'
+[ ! -s "$LOG" ] && ok "auth_success: stays quiet" || bad "auth_success: stays quiet" "$(cat "$LOG")"
+notify '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"Bash"}'
+[ ! -s "$LOG" ] && [ $rc -eq 0 ] && ok "other events: does nothing" || bad "other events" "$(cat "$LOG")"
+
+notify '{"session_id":"t","cwd":"/home/me/shop-api","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"I fixed \"auth\".\nAll 12 tests pass."}'
+has 'ARG Claude Code is done (shop-api)' && has 'ARG I fixed "auth". All 12 tests pass.' \
+  && ok "Stop: done, with Claude's last message as the text" || bad "Stop" "$(cat "$LOG")"
+notify "$N"',"message":"Saved to C:\\new\\tmp","notification_type":"idle_prompt"}'
+has 'ARG Saved to C:\new\tmp' && ok "backslashes survive: C:\\new is not a newline" || bad "backslashes" "$(cat "$LOG")"
+notify "$N"',"message":"'"$(printf 'x%.0s' $(seq 1 400))"'","notification_type":"idle_prompt"}'
+has "ARG $(printf 'x%.0s' $(seq 1 150))" && ok "long text is cut to 150 characters" || bad "long text" "$(grep -c x "$LOG")"
+notify '{"session_id":"t","cwd":"C:\\Users\\me\\shop-api\\","hook_event_name":"Notification","message":"m","notification_type":"idle_prompt"}'
+has 'ARG Claude Code is waiting for you (shop-api)' && ok "Windows path: project name from C:\\Users\\me\\shop-api\\" || bad "Windows path" "$(cat "$LOG")"
+notify "$N"',"message":"$(touch '"$TMP"'/pwned) `touch '"$TMP"'/pwned2`","notification_type":"idle_prompt"}'
+[ ! -e "$TMP/pwned" ] && [ ! -e "$TMP/pwned2" ] && has "ARG \$(touch $TMP/pwned) \`touch $TMP/pwned2\`" \
+  && ok "text with \$( ) and backticks is shown, never run" || bad "shell text" "$(cat "$LOG")"
+
+notify "$N"',"message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}' Darwin
+has 'CMD osascript' && has 'ARG Claude Code needs your OK (shop-api)' && has 'ARG Claude needs your permission to use Bash' \
+  && ok "macOS: osascript, title and text as arguments" || bad "macOS" "$(cat "$LOG")"
+notify "$N"',"message":"It'"'"'s done \"now\"","notification_type":"idle_prompt"}' MINGW64_NT-10.0-26100
+has 'CMD powershell.exe' && has "ENV Claude Code is waiting for you (shop-api)|It's done \"now\"" \
+  && ok "Windows: PowerShell gets title and text in variables" || bad "Windows" "$(cat "$LOG")"
+
+export CLAUDE_NTFY_TOPIC=claude-t0p1c
+notify "$N"',"message":"@/etc/passwd","notification_type":"idle_prompt"}'
+has 'CMD curl' && has 'ARG Title: Claude Code is waiting for you (shop-api)' && has 'ARG https://ntfy.sh/claude-t0p1c' \
+  && grep -A1 -xF 'ARG --data-raw' "$LOG" | grep -qxF 'ARG @/etc/passwd' \
+  && ok "phone: posts to ntfy.sh; text starting with @ is sent as text, not a file" || bad "phone push" "$(cat "$LOG")"
+CLAUDE_NTFY_SERVER=https://ntfy.example.org CLAUDE_NOTIFY_DESKTOP=0 notify "$N"',"message":"m","notification_type":"idle_prompt"}'
+has 'ARG https://ntfy.example.org/claude-t0p1c' && ! has 'CMD notify-send' \
+  && ok "own ntfy server; CLAUDE_NOTIFY_DESKTOP=0 turns the desktop one off" || bad "own server / desktop off" "$(cat "$LOG")"
+unset CLAUDE_NTFY_TOPIC
+
+# The real thing, where it exists (the CI runners): the hook hides errors, so run its desktop command directly.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) ps=$(sed -n "s/^    '\(Add-Type.*\)' \\\\\$/\1/p" "$HOOKS/notify.sh")
+    if command -v powershell.exe >/dev/null 2>&1 && [ -n "$ps" ]; then
+      err=$(CN_TITLE='Claude Code (test)' CN_MSG="It's \"quoted\" \$(nothing)" powershell.exe -NoProfile -NonInteractive -Command "$ps" 2>&1 </dev/null) \
+        && ok "Windows: the real PowerShell notification runs" || bad "Windows: real PowerShell notification" "$err"
+    fi ;;
+  Darwin) err=$(osascript -e 'on run a' -e 'display notification (item 2 of a) with title (item 1 of a)' -e 'end run' 'Claude Code (test)' "It's \"quoted\"" 2>&1) \
+      && ok "macOS: the real osascript notification runs" || bad "macOS: real osascript notification" "$err"
+    grep -qF "osascript -e 'on run a' -e 'display notification (item 2 of a) with title (item 1 of a)' -e 'end run'" "$HOOKS/notify.sh" \
+      || bad "macOS: the hook uses the command tested above" "notify.sh changed" ;;
+esac
+notify "$N"',"message":"m","notification_type":"idle_prompt"}'
+! has 'CMD curl' && ok "no topic: nothing leaves the computer" || bad "no topic" "$(cat "$LOG")"
+
 echo
 echo "passed: $pass  failed: $fails"
 [ "$fails" -eq 0 ]

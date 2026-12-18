@@ -1,6 +1,6 @@
 # claude-code-hooks
 
-Tiny, tested [hooks](https://code.claude.com/docs/en/hooks) for Claude Code. Each hook is one bash file of about 20 lines that you can read in 30 seconds. They need no jq, no Python and no install script: copy a file, add a few lines to `settings.json`, done.
+Tiny, tested [hooks](https://code.claude.com/docs/en/hooks) for Claude Code. Each hook is one bash file of 20 to 40 lines that you can read in a minute. They need no jq, no Python and no install script: copy a file, add a few lines to `settings.json`, done.
 
 [![tests](https://github.com/Vobank/claude-code-hooks/actions/workflows/test.yml/badge.svg)](https://github.com/Vobank/claude-code-hooks/actions/workflows/test.yml)
 ![bash only](https://img.shields.io/badge/deps-bash%20only-3fb950)
@@ -12,6 +12,7 @@ Tiny, tested [hooks](https://code.claude.com/docs/en/hooks) for Claude Code. Eac
 | [`protect-secrets.sh`](hooks/protect-secrets.sh) | `PreToolUse` (Read, Edit, Write, Grep, Bash) | Keeps Claude out of `.env`, private keys and credential files: no reading, no printing, no editing. `.env.example` stays open. |
 | [`keep-going.sh`](hooks/keep-going.sh) | `Stop` | Claude keeps working until every box in `TODO.md` is ticked, with at most 30 pushes per session. |
 | [`tests-before-stop.sh`](hooks/tests-before-stop.sh) | `Stop` | Claude may only say "Done" when your tests pass. Runs them once per change and hands Claude the failing lines. |
+| [`notify.sh`](hooks/notify.sh) | `Notification` | Tells you when Claude needs your OK or is waiting for you: a desktop notification on macOS, Linux and Windows, and on your phone if you want. |
 
 ![guard.sh blocking rm -rf ~ and allowing rm -rf ./build](assets/guard.png)
 
@@ -25,6 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/protect-secrets.sh -o .claude/hooks/protect-secrets.sh
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/keep-going.sh -o .claude/hooks/keep-going.sh
 curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/tests-before-stop.sh -o .claude/hooks/tests-before-stop.sh
+curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/notify.sh -o .claude/hooks/notify.sh
 ```
 
 Then add the hooks you want to `.claude/settings.json` (the full file is in [`settings.example.json`](settings.example.json)):
@@ -48,6 +50,11 @@ Then add the hooks you want to `.claude/settings.json` (the full file is in [`se
           { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/keep-going.sh\"" },
           { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/tests-before-stop.sh\"" }
         ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/notify.sh\"", "async": true }]
       }
     ]
   }
@@ -117,17 +124,49 @@ It pairs well with `keep-going.sh`: one makes Claude finish the list, the other 
 
 The full write-up, with what it can't protect you from: [article](https://dev.to/vobank/claude-code-said-done-the-tests-said-otherwise-a-32-line-hook-that-settles-it-12b6) · [6-second Short](https://youtube.com/shorts/AyIFnoeB204)
 
+## notify.sh
+
+You ask Claude for something, go make tea, and Claude sits there waiting for your OK on step one. This hook tells you, on your screen and, if you want, on your phone.
+
+- **When:** Claude needs your OK for a tool (in the terminal, Claude Code sends this once the prompt has waited about 6 seconds), and Claude has finished and you haven't typed for about 60 seconds. Sign-in and MCP bookkeeping notifications stay quiet. The title names the project, so with three sessions open you know which one wants you.
+- **Desktop:** `notify-send` on Linux, `osascript` on macOS, a Windows notification through PowerShell (Git Bash). The title and text reach them as arguments or environment variables and are never pasted into code, so a message with quotes or `$( )` in it is shown, never run.
+- **Phone:** install the free [ntfy](https://ntfy.sh) app, subscribe to a long random topic name (`openssl rand -hex 12` makes one) and give the hook the same name. Nothing leaves your computer while `CLAUDE_NTFY_TOPIC` is unset. Anyone who knows the topic can read what is posted to it on ntfy.sh, so treat it like a password, or point `CLAUDE_NTFY_SERVER` at your own ntfy server. The text is at most 150 characters.
+- **Never in the way:** `"async": true` lets Claude carry on without waiting for it, and the hook always exits 0.
+
+Notifications are personal, so the hook fits best in your user settings, `~/.claude/settings.json`, where it works in every project and your topic stays out of git:
+
+```bash
+mkdir -p ~/.claude/hooks
+curl -fsSL https://raw.githubusercontent.com/Vobank/claude-code-hooks/main/hooks/notify.sh -o ~/.claude/hooks/notify.sh
+```
+
+```json
+{
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [{ "type": "command", "command": "CLAUDE_NTFY_TOPIC=your-long-random-topic bash \"$HOME/.claude/hooks/notify.sh\"", "async": true }]
+      }
+    ]
+  }
+}
+```
+
+Want a ping the second Claude stops? Add the same command under `Stop` too, but not together with `keep-going.sh` or `tests-before-stop.sh`: `Stop` fires on every attempt, also on the ones another hook then blocks, so you would hear "done" while Claude keeps working. The 60-second "waiting for you" only comes when Claude really is waiting.
+
+Limits: on macOS the notification comes from Script Editor, and if Script Editor has no notification permission nothing appears (System Settings, Notifications). `notify-send` needs a desktop, so over SSH, in containers and in WSL use the phone.
+
 ## Tests
 
 ```bash
 bash tests/run.sh
 ```
 
-The tests feed each hook the same JSON that Claude Code sends and check what comes back: 50 commands for `guard.sh`, 36 file names and commands for `protect-secrets.sh` (blocked and allowed) and the stop rules for `keep-going.sh` and `tests-before-stop.sh`. They run on every push on Linux, macOS (bash 3.2) and Windows (Git Bash).
+The tests feed each hook the same JSON that Claude Code sends and check what comes back: 50 commands for `guard.sh`, 36 file names and commands for `protect-secrets.sh` (blocked and allowed) the stop rules for `keep-going.sh` and `tests-before-stop.sh`, and what `notify.sh` sends where (with stand-ins for `notify-send`, `osascript`, PowerShell and `curl`; on the macOS and Windows runners the real notification command runs as well). They run on every push on Linux, macOS (bash 3.2) and Windows (Git Bash).
 
 ## More hooks
 
-Next on the list: a desktop notification when a long task ends, and a hook that keeps Claude inside the project folder. Have an idea? [Open a hook idea](https://github.com/Vobank/claude-code-hooks/issues/new?template=hook-idea.yml). If a hook saved you once, a star helps other people find it.
+Next on the list: a hook that keeps Claude inside the project folder. Have an idea? [Open a hook idea](https://github.com/Vobank/claude-code-hooks/issues/new?template=hook-idea.yml). If a hook saved you once, a star helps other people find it.
 
 If you want the whole loop, plan first, test every step, a second agent reviewing the work and a stop at your usage limit, that is [Autopilot for Claude Code](https://github.com/Vobank/claude-code-autopilot).
 
