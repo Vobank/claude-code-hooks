@@ -115,6 +115,8 @@ The whole idea, line by line: [article](https://dev.to/vobank/a-20-line-stop-hoo
 
 It pairs well with `keep-going.sh`: one makes Claude finish the list, the other makes sure the finished list actually works.
 
+The full write-up, with what it can't protect you from: [article](https://dev.to/vobank/claude-code-said-done-the-tests-said-otherwise-a-32-line-hook-that-settles-it-12b6) · [6-second Short](https://youtube.com/shorts/AyIFnoeB204)
+
 ## Tests
 
 ```bash
